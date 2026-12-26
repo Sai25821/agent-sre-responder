@@ -1,0 +1,11 @@
+services:
+  sre-agent:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      - SRE_LLM_PROVIDER=${SRE_LLM_PROVIDER:-local}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-4o-mini}
+    volumes:
+      - ./data:/app/data

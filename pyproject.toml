@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-sre-responder"
+version = "0.1.0"
+description = "Autonomous multi-agent SRE incident responder with sandboxed patch verification, safety guardrails, OpenTelemetry-style tracing, and automated evaluation."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+    "Flask>=3.0.0",
+    "httpx>=0.27.0",
+]
+
+[project.scripts]
+sre-agent = "sre_agent.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+sre_agent = ["static/*.html"]

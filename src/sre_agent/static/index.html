@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Autonomous SRE Incident Responder</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #111827;
+      --panel-2: #161f33;
+      --border: #243047;
+      --text: #e5ecf6;
+      --muted: #8fa0bc;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --purple: #a78bfa;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: radial-gradient(circle at top right, #122038 0%, var(--bg) 52%);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px 24px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(11, 15, 23, 0.85);
+      backdrop-filter: blur(8px);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: var(--green); box-shadow: 0 0 12px var(--green);
+    }
+    h1 { font-size: 17px; margin: 0; letter-spacing: 0.2px; }
+    .subtitle { font-size: 12px; color: var(--muted); }
+    .actions { display: flex; gap: 10px; align-items: center; }
+    .pill {
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      color: var(--accent);
+    }
+    button {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 13px;
+      transition: all 0.15s ease;
+    }
+    button:hover:not(:disabled) { border-color: var(--accent); transform: translateY(-1px); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary { background: linear-gradient(135deg, #0284c7, #2563eb); border-color: transparent; }
+    .btn-approve { background: linear-gradient(135deg, #16a34a, #059669); border-color: transparent; }
+    .btn-reject { background: rgba(239, 68, 68, 0.18); border-color: var(--red); color: #fecaca; }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 320px 1fr;
+      gap: 20px;
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 20px 24px 40px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .card h2 {
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      margin: 0 0 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .incident-item {
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      margin-bottom: 10px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .incident-item:hover { border-color: #3b82f6; }
+    .incident-item.active {
+      border-color: var(--accent);
+      background: rgba(56, 189, 248, 0.1);
+      box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.35);
+    }
+    .inc-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+    .sev {
+      font-family: var(--mono); font-size: 10px; font-weight: 700;
+      padding: 2px 7px; border-radius: 5px;
+    }
+    .sev-1 { background: rgba(239, 68, 68, 0.2); color: #fca5a5; border: 1px solid rgba(239,68,68,0.4); }
+    .sev-2 { background: rgba(245, 158, 11, 0.2); color: #fcd34d; border: 1px solid rgba(245,158,11,0.4); }
+    .inc-title { font-weight: 600; font-size: 13px; margin-bottom: 4px; }
+    .inc-summary { font-size: 12px; color: var(--muted); line-height: 1.4; }
+    .tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+    .tag {
+      font-family: var(--mono); font-size: 10px; color: var(--muted);
+      background: rgba(255,255,255,0.04); padding: 2px 6px; border-radius: 4px;
+    }
+
+    .main-stack { display: flex; flex-direction: column; gap: 18px; }
+    .pipeline {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 8px;
+    }
+    .stage {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+      text-align: center;
+      font-size: 12px;
+      color: var(--muted);
+      transition: all 0.2s ease;
+    }
+    .stage .label { font-weight: 600; color: var(--text); margin-bottom: 2px; }
+    .stage .state { font-family: var(--mono); font-size: 10px; }
+    .stage.active { border-color: var(--accent); background: rgba(56, 189, 248, 0.14); }
+    .stage.done { border-color: var(--green); background: rgba(34, 197, 94, 0.12); }
+    .stage.wait { border-color: var(--amber); background: rgba(245, 158, 11, 0.14); }
+    .stage.fail { border-color: var(--red); background: rgba(239, 68, 68, 0.14); }
+
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 12px; }
+    .kpi {
+      background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
+    }
+    .kpi .k-label { font-size: 11px; color: var(--muted); }
+    .kpi .k-val { font-size: 18px; font-weight: 700; font-family: var(--mono); margin-top: 2px; }
+
+    .trace-list { max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+    .span {
+      background: var(--panel-2); border-left: 3px solid var(--accent);
+      border-radius: 6px; padding: 8px 10px; font-size: 12px;
+    }
+    .span.guardrail { border-left-color: var(--purple); }
+    .span.approval { border-left-color: var(--amber); }
+    .span.error { border-left-color: var(--red); }
+    .span.phase_end { border-left-color: var(--green); }
+    .span-head { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 11px; color: var(--muted); margin-bottom: 3px; }
+    .span-agent { color: var(--accent); font-weight: 700; }
+
+    pre.diff {
+      margin: 0; padding: 12px; border-radius: 8px;
+      background: #090d16; border: 1px solid var(--border);
+      font-family: var(--mono); font-size: 12px; line-height: 1.5;
+      overflow-x: auto; max-height: 300px;
+    }
+    .diff-add { color: #86efac; background: rgba(34, 197, 94, 0.12); display: block; }
+    .diff-del { color: #fca5a5; background: rgba(239, 68, 68, 0.12); display: block; }
+    .diff-hunk { color: #93c5fd; display: block; }
+
+    .hitl-banner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 14px 16px;
+      border-radius: 10px;
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.5);
+    }
+    .hitl-banner.show { display: flex; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; font-family: var(--mono); font-size: 11px; }
+    .ok { color: var(--green); font-weight: 700; font-family: var(--mono); }
+    .bad { color: var(--red); font-weight: 700; font-family: var(--mono); }
+    .postmortem {
+      background: #090d16; border: 1px solid var(--border); border-radius: 8px;
+      padding: 14px; font-family: var(--mono); font-size: 12px;
+      white-space: pre-wrap; max-height: 280px; overflow-y: auto; line-height: 1.5;
+    }
+    @media (max-width: 1024px) {
+      .layout { grid-template-columns: 1fr; }
+      .grid-2 { grid-template-columns: 1fr; }
+      .pipeline { grid-template-columns: repeat(3, 1fr); }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="dot"></div>
+      <div>
+        <h1>Autonomous SRE Incident Responder</h1>
+        <div class="subtitle">Multi-Agent Root-Cause Diagnosis, Guardrails &amp; Sandboxed Patch Verification</div>
+      </div>
+    </div>
+    <div class="actions">
+      <span class="pill" id="providerPill">loading…</span>
+      <button onclick="runEval()">Run Eval Suite</button>
+      <button class="btn-primary" id="runBtn" onclick="runSelectedIncident()">Run Agent Pipeline</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="card">
+      <h2>Incident Queue <span id="incCount">0</span></h2>
+      <div id="incidentList"></div>
+    </aside>
+
+    <main class="main-stack">
+      <section class="card">
+        <h2>Execution Graph <span id="runStatus">idle</span></h2>
+        <div class="pipeline" id="pipeline">
+          <div class="stage" data-stage="triage"><div class="label">1. Triage</div><div class="state">pending</div></div>
+          <div class="stage" data-stage="diagnosis"><div class="label">2. Diagnose</div><div class="state">pending</div></div>
+          <div class="stage" data-stage="patching"><div class="label">3. Patch</div><div class="state">pending</div></div>
+          <div class="stage" data-stage="guardrails"><div class="label">4. Guardrails</div><div class="state">pending</div></div>
+          <div class="stage" data-stage="verification"><div class="label">5. Verify Tests</div><div class="state">pending</div></div>
+          <div class="stage" data-stage="approval"><div class="label">6. HITL Gate</div><div class="state">pending</div></div>
+        </div>
+      </section>
+
+      <div class="hitl-banner" id="hitlBanner">
+        <div>
+          <strong>Human-in-the-Loop Approval Required</strong>
+          <div style="font-size:12px;color:#fde68a;margin-top:2px;">
+            Safety guardrails and sandboxed unit tests passed. Review the diff before authorizing rollout &amp; post-mortem generation.
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-shrink:0;">
+          <button class="btn-reject" onclick="submitDecision('reject')">Reject</button>
+          <button class="btn-approve" onclick="submitDecision('approve')">Approve &amp; Post-Mortem</button>
+        </div>
+      </div>
+
+      <section class="grid-2">
+        <div class="card">
+          <h2>Diagnosis &amp; Guardrails <span id="diagConf"></span></h2>
+          <div class="kpis">
+            <div class="kpi"><div class="k-label">Tests</div><div class="k-val" id="kpiTests">—</div></div>
+            <div class="kpi"><div class="k-label">Tool Calls</div><div class="k-val" id="kpiTools">0</div></div>
+            <div class="kpi"><div class="k-label">Latency</div><div class="k-val" id="kpiLatency">0ms</div></div>
+            <div class="kpi"><div class="k-label">Cost</div><div class="k-val" id="kpiCost">$0.00</div></div>
+          </div>
+          <div id="diagBox" style="font-size:13px;line-height:1.5;color:var(--muted);">
+            Select an incident and click <strong>Run Agent Pipeline</strong> to launch a sandboxed remediation.
+          </div>
+          <div id="guardrailTags" class="tags" style="margin-top:12px;"></div>
+        </div>
+
+        <div class="card">
+          <h2>Live Span Trace (OpenTelemetry-style) <span id="spanCount">0 spans</span></h2>
+          <div class="trace-list" id="traceList">
+            <div style="color:var(--muted);font-size:12px;">No spans recorded yet.</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="grid-2">
+        <div class="card">
+          <h2>Proposed Unified Diff <span id="diffFile"></span></h2>
+          <pre class="diff" id="diffBox">Waiting for PatchAgent…</pre>
+        </div>
+        <div class="card">
+          <h2>Post-Mortem Report</h2>
+          <div class="postmortem" id="postmortemBox">Generated automatically after approval.</div>
+        </div>
+      </section>
+
+      <section class="card" id="evalCard" style="display:none;">
+        <h2>Benchmark Evaluation Scorecard <span id="evalSummary"></span></h2>
+        <div class="kpis" id="evalKpis"></div>
+        <table>
+          <thead>
+            <tr>
+              <th>Incident</th><th>Predicted Category</th><th>Root Cause File</th>
+              <th>Tests</th><th>Guardrails</th><th>Tools</th><th>Latency</th>
+            </tr>
+          </thead>
+          <tbody id="evalTableBody"></tbody>
+        </table>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    let incidents = [];
+    let selectedId = null;
+    let currentRun = null;
+
+    function esc(str) {
+      return String(str ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    }
+
+    async function boot() {
+      const [hRes, iRes] = await Promise.all([fetch('/api/health'), fetch('/api/incidents')]);
+      const health = await hRes.json();
+      const data = await iRes.json();
+      document.getElementById('providerPill').textContent = `${health.provider} · ${health.model}`;
+      incidents = data.incidents;
+      document.getElementById('incCount').textContent = `${incidents.length} loaded`;
+      if (incidents.length) selectedId = incidents[0].id;
+      renderIncidents();
+    }
+
+    function renderIncidents() {
+      const el = document.getElementById('incidentList');
+      el.innerHTML = incidents.map(inc => `
+        <div class="incident-item ${inc.id === selectedId ? 'active' : ''}" onclick="selectIncident('${inc.id}')">
+          <div class="inc-top">
+            <span class="sev ${inc.severity === 'SEV-1' ? 'sev-1' : 'sev-2'}">${esc(inc.severity)}</span>
+            <span style="font-family:var(--mono);font-size:11px;color:var(--muted);">${esc(inc.service)}</span>
+          </div>
+          <div class="inc-title">${esc(inc.title)}</div>
+          <div class="inc-summary">${esc(inc.summary)}</div>
+          <div class="tags">${inc.tags.map(t => `<span class="tag">#${esc(t)}</span>`).join('')}</div>
+        </div>
+      `).join('');
+    }
+
+    function selectIncident(id) {
+      selectedId = id;
+      renderIncidents();
+    }
+
+    function resetPipeline() {
+      document.querySelectorAll('.stage').forEach(s => {
+        s.className = 'stage';
+        s.querySelector('.state').textContent = 'pending';
+      });
+      document.getElementById('traceList').innerHTML = '';
+      document.getElementById('spanCount').textContent = '0 spans';
+      document.getElementById('hitlBanner').classList.remove('show');
+      document.getElementById('postmortemBox').textContent = 'Generated automatically after approval.';
+    }
+
+    function setStage(name, cls, text) {
+      const node = document.querySelector(`.stage[data-stage="${name}"]`);
+      if (!node) return;
+      node.className = `stage ${cls}`;
+      node.querySelector('.state').textContent = text;
+    }
+
+    function appendSpan(span) {
+      const list = document.getElementById('traceList');
+      const div = document.createElement('div');
+      div.className = `span ${span.kind}`;
+      div.innerHTML = `
+        <div class="span-head">
+          <span><span class="span-agent">${esc(span.agent)}</span> · ${esc(span.phase)}</span>
+          <span>${span.latency_ms ? span.latency_ms.toFixed(1) + 'ms' : ''}</span>
+        </div>
+        <div>${esc(span.summary)}</div>
+      `;
+      list.appendChild(div);
+      list.scrollTop = list.scrollHeight;
+      document.getElementById('spanCount').textContent = `${list.children.length} spans`;
+    }
+
+    function renderDiff(diff) {
+      if (!diff) return 'No diff available.';
+      return diff.split('\n').map(line => {
+        if (line.startsWith('+') && !line.startsWith('+++')) return `<span class="diff-add">${esc(line)}</span>`;
+        if (line.startsWith('-') && !line.startsWith('---')) return `<span class="diff-del">${esc(line)}</span>`;
+        if (line.startsWith('@@') || line.startsWith('---') || line.startsWith('+++')) return `<span class="diff-hunk">${esc(line)}</span>`;
+        return esc(line);
+      }).join('\n');
+    }
+
+    function renderRun(run) {
+      currentRun = run;
+      document.getElementById('runStatus').textContent = run.phase;
+      document.getElementById('kpiTools').textContent = run.tool_calls_count;
+      document.getElementById('kpiLatency').textContent = `${Math.round(run.total_latency_ms)}ms`;
+      document.getElementById('kpiCost').textContent = `$${Number(run.total_cost_usd || 0).toFixed(4)}`;
+
+      if (run.verification) {
+        const v = run.verification;
+        document.getElementById('kpiTests').innerHTML = v.passed
+          ? `<span style="color:var(--green)">${v.tests_run}/${v.tests_run}</span>`
+          : `<span style="color:var(--red)">FAIL</span>`;
+      }
+
+      if (run.triage) setStage('triage', 'done', 'done');
+      if (run.diagnosis) setStage('diagnosis', 'done', 'done');
+      if (run.patch) setStage('patching', 'done', `attempt ${run.patch.attempt}`);
+      if (run.guardrail_checks && run.guardrail_checks.length) {
+        const allOk = run.guardrail_checks.every(c => c.passed);
+        setStage('guardrails', allOk ? 'done' : 'fail', allOk ? 'passed' : 'blocked');
+        document.getElementById('guardrailTags').innerHTML = run.guardrail_checks.map(c =>
+          `<span class="tag" style="color:${c.passed ? '#86efac' : '#fca5a5'}">${c.passed ? '✓' : '✕'} ${esc(c.check_name)}</span>`
+        ).join('');
+      }
+      if (run.verification) {
+        setStage('verification', run.verification.passed ? 'done' : 'fail', run.verification.passed ? 'passed' : 'failed');
+      }
+
+      if (run.phase === 'awaiting_approval') {
+        setStage('approval', 'wait', 'awaiting');
+        document.getElementById('hitlBanner').classList.add('show');
+      } else if (run.phase === 'completed') {
+        setStage('approval', 'done', 'approved');
+        document.getElementById('hitlBanner').classList.remove('show');
+      } else if (run.phase === 'rejected') {
+        setStage('approval', 'fail', 'rejected');
+        document.getElementById('hitlBanner').classList.remove('show');
+      }
+
+      if (run.diagnosis) {
+        const d = run.diagnosis;
+        document.getElementById('diagConf').textContent = `conf ${(d.confidence * 100).toFixed(0)}%`;
+        document.getElementById('diagBox').innerHTML = `
+          <div><strong style="color:var(--text);">Root Cause:</strong> <code>${esc(d.root_cause_file)}::${esc(d.root_cause_symbol)}</code></div>
+          <p style="margin:6px 0;color:var(--text);">${esc(d.root_cause_summary)}</p>
+          <div><strong style="color:var(--text);">Blast Radius:</strong> ${esc(d.blast_radius)}</div>
+        `;
+      }
+
+      if (run.patch) {
+        document.getElementById('diffFile').textContent = run.patch.target_file;
+        document.getElementById('diffBox').innerHTML = renderDiff(run.patch.unified_diff);
+      }
+
+      if (run.postmortem_markdown) {
+        document.getElementById('postmortemBox').textContent = run.postmortem_markdown;
+      }
+
+      if (run.spans && run.spans.length) {
+        document.getElementById('traceList').innerHTML = '';
+        run.spans.forEach(appendSpan);
+      }
+    }
+
+    async function runSelectedIncident() {
+      if (!selectedId) return;
+      const btn = document.getElementById('runBtn');
+      btn.disabled = true;
+      resetPipeline();
+      document.getElementById('runStatus').textContent = 'running…';
+      try {
+        const res = await fetch('/api/runs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ incident_id: selectedId }),
+        });
+        const run = await res.json();
+        renderRun(run);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function submitDecision(decision) {
+      if (!currentRun) return;
+      const res = await fetch(`/api/runs/${currentRun.run_id}/decision`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision, reviewer: 'portfolio-owner' }),
+      });
+      const updated = await res.json();
+      renderRun(updated);
+    }
+
+    async function runEval() {
+      const card = document.getElementById('evalCard');
+      card.style.display = 'block';
+      document.getElementById('evalSummary').textContent = 'running benchmark…';
+      const res = await fetch('/api/eval', { method: 'POST' });
+      const report = await res.json();
+      document.getElementById('evalSummary').textContent = `${report.total_scenarios} scenarios complete`;
+      document.getElementById('evalKpis').innerHTML = `
+        <div class="kpi"><div class="k-label">Triage Accuracy</div><div class="k-val">${(report.triage_accuracy * 100).toFixed(0)}%</div></div>
+        <div class="kpi"><div class="k-label">Localization Acc.</div><div class="k-val">${(report.localization_accuracy * 100).toFixed(0)}%</div></div>
+        <div class="kpi"><div class="k-label">Patch Pass Rate</div><div class="k-val" style="color:var(--green)">${(report.patch_pass_rate * 100).toFixed(0)}%</div></div>
+        <div class="kpi"><div class="k-label">Guardrail Pass</div><div class="k-val" style="color:var(--green)">${(report.guardrail_compliance_rate * 100).toFixed(0)}%</div></div>
+      `;
+      document.getElementById('evalTableBody').innerHTML = report.results.map(r => `
+        <tr>
+          <td><code>${esc(r.incident_id)}</code></td>
+          <td>${esc(r.predicted_category)}</td>
+          <td><code>${esc(r.predicted_file)}</code></td>
+          <td class="${r.tests_passed ? 'ok' : 'bad'}">${r.tests_passed ? 'PASS' : 'FAIL'}</td>
+          <td class="${r.guardrails_passed ? 'ok' : 'bad'}">${r.guardrails_passed ? 'PASS' : 'FAIL'}</td>
+          <td>${r.tool_calls}</td>
+          <td>${r.latency_ms.toFixed(0)}ms</td>
+        </tr>
+      `).join('');
+      card.scrollIntoView({ behavior: 'smooth' });
+    }
+
+    boot();
+  </script>
+</body>
+</html>
